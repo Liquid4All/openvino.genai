@@ -3,9 +3,30 @@
 
 #pragma once
 
+#include <utility>
+
 #include "visual_language/inputs_embedder.hpp"
 
 namespace ov::genai {
+
+/// @brief The image processor's smart resize: rounds both sides to factor, keeps the aspect ratio and keeps the pixels
+/// of all temporally padded frames within [min_pixels, max_pixels].
+ImageSize lfm3_vl_smart_resize(size_t height,
+                               size_t width,
+                               size_t factor,
+                               size_t num_frames,
+                               size_t temporal_factor,
+                               double min_pixels,
+                               double max_pixels);
+
+/// @brief Returns the index of the first grid (grids are sorted by area) that holds target, and target. If no grid
+/// holds it, height x width is resized again with a lower max_pixels for the grid that keeps the most patches.
+std::pair<size_t, ImageSize> lfm3_vl_fit_static_grid(size_t height,
+                                                     size_t width,
+                                                     size_t factor,
+                                                     size_t patch_size,
+                                                     const ImageSize& target,
+                                                     const std::vector<ImageSize>& grids);
 
 class VisionEncoderLFM3VL : public VisionEncoder {
 public:
@@ -16,8 +37,17 @@ public:
 
 private:
     /// Normalize / patchify run inside the vision model on u8 frames (default).
-    /// VISION_PREPROCESS=CPP keeps the CPU loop that fills the f32 pixel_values input.
+    /// VISION_PREPROCESS=CPP and static grids (STATIC_VISION_GRIDS or MULTI_DEVICE_PRIORITIES=NPU) keep the CPU loop
+    /// that fills the f32 pixel_values input.
     bool m_use_ov_vision_preprocess = true;
+
+    /// @brief The vision model compiled for a fixed patch grid; smaller images are padded into it.
+    struct StaticGrid {
+        ImageSize grid;
+        std::unique_ptr<CircularBufferQueue<ov::InferRequest>> requests;
+    };
+    /// @brief Sorted by area. Empty when the vision model is compiled with dynamic shapes.
+    std::vector<StaticGrid> m_static_grids;
 
     void compile_vision_encoder(const std::shared_ptr<ov::Model>& model,
                                 const std::string& device,
